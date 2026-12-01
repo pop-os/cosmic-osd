@@ -1751,16 +1751,22 @@ mod pipewire {
     use std::path::Path;
     use std::process::Stdio;
 
+    use crate::config::{system_sounds_enabled, system_sounds_volume};
+
     /// Plays an audio file.
     pub fn play(path: &Path) {
-        let _result = tokio::process::Command::new("pw-play")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .arg("--media-role")
-            .arg("Notification")
-            .arg(path)
-            .spawn();
+        if system_sounds_enabled() {
+            let _result = tokio::process::Command::new("pw-play")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .arg("--media-role")
+                .arg("Notification")
+                .arg("--volume")
+                .arg(system_sounds_volume().to_string())
+                .arg(path)
+                .spawn();
+        }
     }
 
     pub fn play_audio_volume_change() {
