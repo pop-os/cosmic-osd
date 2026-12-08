@@ -38,7 +38,7 @@ pub enum Msg {
     Agent(polkit_agent_helper::Event),
     Authenticate,
     Cancel,
-    Layer(wayland::LayerEvent),
+    Layer(wayland::LayerEvent, SurfaceId),
     Password(String),
     Sent(bool),
     TogglePasswordVisibility,
@@ -116,11 +116,12 @@ impl State {
     pub fn update(mut self, event: Msg) -> (Option<Self>, Task<Msg>) {
         match event {
             // XXX which layer?
-            Msg::Layer(layer_event) => match layer_event {
+            Msg::Layer(layer_event, id) => match layer_event {
                 wayland::LayerEvent::Focused => {
                     let cmd = widget::text_input::focus(self.text_input_id.clone());
                     return (Some(self), cmd);
                 }
+                wayland::LayerEvent::Done if id == self.id => return (None, self.cancel()),
                 _ => {}
             },
             Msg::Agent(agent_msg) => match agent_msg {
@@ -258,8 +259,8 @@ impl State {
         Subscription::batch([
             iced::event::listen_with(|e, _status, _id| match e {
                 iced::Event::PlatformSpecific(PlatformSpecific::Wayland(
-                    wayland::Event::Layer(e, ..),
-                )) => Some(Msg::Layer(e)),
+                    wayland::Event::Layer(e, _, id),
+                )) => Some(Msg::Layer(e, id)),
                 _ => None,
             }),
             polkit_agent_helper::subscription(&self.params.pw_name, &self.params.cookie)
