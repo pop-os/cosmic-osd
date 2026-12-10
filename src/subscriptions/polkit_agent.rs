@@ -1,7 +1,7 @@
 // TODO: only open one dialog at a time?
 
 use cosmic::iced::Subscription;
-use cosmic::iced::futures::FutureExt;
+use cosmic::iced::futures::{FutureExt, StreamExt};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
@@ -36,15 +36,15 @@ pub fn subscription(system_connection: zbus::Connection) -> Subscription<Event> 
          }| {
             let connection = system_connection.clone();
             async move {
-            let (sender, receiver) = mpsc::channel(32);
-            tokio::spawn(async move {
-                if let Err(e) = register_agent(&connection, sender).await {
-                    log::warn!("Failed to register PolicyKit agent: {}. This is normal if an agent is already registered.", e);
-                }
-            });
-            ReceiverStream::new(receiver)
-        }
-        .flatten_stream()
+                let (sender, receiver) = mpsc::channel(32);
+                tokio::spawn(async move {
+                    if let Err(e) = serve_agent(&connection, sender).await {
+                        log::error!("Failed to serve the PolicyKit agent: {}", e);
+                    }
+                });
+                ReceiverStream::new(receiver)
+            }
+            .flatten_stream()
         },
     )
 }
@@ -185,7 +185,7 @@ fn select_user_from_identities(identities: &[Identity]) -> Option<(u32, String)>
     Some((uid, user.name().to_str()?.to_string()))
 }
 
-async fn register_agent(
+async fn serve_agent(
     system_connection: &zbus::Connection,
     sender: mpsc::Sender<Event>,
 ) -> zbus::Result<()> {
@@ -195,6 +195,31 @@ async fn register_agent(
         .at(OBJECT_PATH, agent)
         .await?;
 
+    let dbus = zbus::fdo::DBusProxy::new(system_connection).await?;
+    let mut owner_changes = dbus
+        .receive_name_owner_changed_with_args(&[(0, "org.freedesktop.PolicyKit1")])
+        .await?;
+
+    loop {
+        if let Err(e) = register_agent(system_connection).await {
+            log::warn!(
+                "Failed to register PolicyKit agent: {}. This is normal if an agent is already registered.",
+                e
+            );
+        }
+
+        loop {
+            let Some(change) = owner_changes.next().await else {
+                return Ok(());
+            };
+            if change.args().is_ok_and(|args| args.new_owner().is_some()) {
+                break;
+            }
+        }
+    }
+}
+
+async fn register_agent(system_connection: &zbus::Connection) -> zbus::Result<()> {
     let session = LogindSessionProxy::new(system_connection).await?;
     let session_id = session.id().await?;
 
