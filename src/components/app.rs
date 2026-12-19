@@ -199,6 +199,7 @@ pub enum Msg {
     AudioClient(super::audio::Message),
     Confirm,
     Cancel,
+    Closed(SurfaceId),
     Countdown,
     DBus(dbus::Event),
     Display(Option<DisplayMode>),
@@ -670,6 +671,12 @@ impl cosmic::Application for App {
             Msg::Cancel => {
                 if let Some((id, _, _)) = self.action_to_confirm.take() {
                     return destroy_layer_surface(id);
+                }
+                Task::none()
+            }
+            Msg::Closed(id) => {
+                if matches!(self.action_to_confirm, Some((c_id, _, _)) if c_id == id) {
+                    self.action_to_confirm = None;
                 }
                 Task::none()
             }
@@ -1317,6 +1324,7 @@ impl cosmic::Application for App {
                     wayland::Event::OverlapNotify(event, ..) => Some(Msg::Overlap(event)),
                     wayland::Event::Layer(LayerEvent::Unfocused, ..) => Some(Msg::Cancel),
                     wayland::Event::Layer(LayerEvent::Focused, ..) => Some(Msg::Focused),
+                    wayland::Event::Layer(LayerEvent::Done, _, id) => Some(Msg::Closed(id)),
                     wayland::Event::Output(output_event, output) => {
                         match output_event {
                             OutputEvent::Created(Some(info)) => {
