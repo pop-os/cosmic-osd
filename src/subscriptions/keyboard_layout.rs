@@ -33,6 +33,7 @@ pub fn subscription(connection: Connection) -> iced::Subscription<Event> {
             let connection = connection.clone();
             iced::stream::channel(8, move |sender| async move {
                 thread::spawn(move || thread(connection, sender));
+                std::future::pending::<()>().await;
             })
         },
     )
@@ -126,7 +127,13 @@ impl SeatHandler for AppData {
 }
 
 fn thread(conn: Connection, sender: mpsc::Sender<Event>) {
-    let (globals, mut event_queue) = registry_queue_init(&conn).unwrap();
+    let (globals, mut event_queue) = match registry_queue_init(&conn) {
+        Ok(queue) => queue,
+        Err(err) => {
+            log::error!("Failed to initialize the Wayland registry for keyboard layouts: {err}");
+            return;
+        }
+    };
     let qh = event_queue.handle();
     let registry_state = RegistryState::new(&globals);
     let seat_state = SeatState::new(&globals, &qh);
@@ -140,7 +147,10 @@ fn thread(conn: Connection, sender: mpsc::Sender<Event>) {
         sender,
     };
     loop {
-        event_queue.blocking_dispatch(&mut app_data).unwrap();
+        if let Err(err) = event_queue.blocking_dispatch(&mut app_data) {
+            log::error!("Failed to dispatch Wayland events for keyboard layouts: {err}");
+            return;
+        }
     }
 }
 
